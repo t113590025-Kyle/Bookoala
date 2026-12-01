@@ -5,7 +5,7 @@ import {
   Search, ShoppingCart, BookOpen, User, Star, X, SlidersHorizontal
 } from 'lucide-vue-next'
 
-const emit = defineEmits(['open-cart'])
+const emit = defineEmits(['open-cart'], 'open-books'])
 const cartStore = useCartStore()
 
 onMounted(() => {
@@ -157,11 +157,11 @@ const resetFilters = () => {
       <!-- 左側：從 Supabase 動態載入的樹狀分類導覽 -->
       <aside class="w-full md:w-[220px] shrink-0 bg-white border border-stone-300 shadow-2xs">
         <div
-          @click="selectedCategory = '全站書籍'"
-          class="bg-[#333333] text-white px-3.5 py-2.5 text-sm font-bold flex items-center justify-between cursor-pointer hover:bg-stone-700"
-        >
-          <span>全站書籍分類</span>
-          <span class="text-[11px] font-normal text-stone-300">全部</span>
+            @click="emit('open-books', '全站書籍')"
+            class="bg-[#333333] text-white px-3.5 py-2.5 text-sm font-bold flex items-center justify-between cursor-pointer hover:bg-stone-700"
+            >
+            <span>全站書籍分類</span>
+            <span class="text-[11px] font-normal text-emerald-300 underline">看全部 ▸</span>
         </div>
 
         <div v-if="cartStore.isLoading" class="p-4 text-xs text-stone-400 text-center">
@@ -322,8 +322,13 @@ const resetFilters = () => {
           <!-- 區塊 2：全站書籍總覽 / 新書上架 (SRS BBS-N-201) -->
           <section class="bg-white border border-stone-300 p-5">
             <div class="flex items-center justify-between pb-2.5 mb-4 border-b-2 border-stone-800">
-              <h2 class="text-base font-bold text-stone-900">新書上架與館藏書單</h2>
-              <span class="text-xs text-stone-500">共 {{ cartStore.books.length }} 本書籍</span>
+                <h2 class="text-base font-bold text-stone-900">新書上架與館藏書單</h2>
+                <button
+                    @click="emit('open-books', '全站書籍')"
+                    class="text-xs font-bold text-emerald-700 hover:text-emerald-900 hover:underline cursor-pointer"
+                >
+                    查看全部 {{ cartStore.books.length }} 本書籍 ▸
+                </button>
             </div>
 
             <div v-if="cartStore.isLoading" class="py-10 text-center text-sm text-stone-400">
