@@ -5,7 +5,7 @@ import {
   Search, ShoppingCart, BookOpen, User, Star, X, SlidersHorizontal
 } from 'lucide-vue-next'
 
-const emit = defineEmits(['open-cart'], 'open-books'])
+const emit = defineEmits(['open-cart', 'open-books'])
 const cartStore = useCartStore()
 
 onMounted(() => {
