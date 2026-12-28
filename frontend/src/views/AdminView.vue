@@ -205,6 +205,16 @@ const saveBook = async () => {
   }
 }
 
+const showBatchStatusModal = ref(false)
+
+const openBatchStatusModal = () => {
+  if (selectedBookIds.value.length === 0) {
+    cartStore.showToast('請先勾選要批次調整的書籍')
+    return
+  }
+  showBatchStatusModal.value = true
+}
+
 const applyBatchStatus = async () => {
   if (selectedBookIds.value.length === 0) {
     cartStore.showToast('請先勾選要批次調整的書籍')
@@ -220,6 +230,7 @@ const applyBatchStatus = async () => {
     })
     cartStore.showToast(`已批次更新 ${res.updated_count} 本書籍狀態`)
     selectedBookIds.value = []
+    showBatchStatusModal.value = false
     await cartStore.fetchBooksAndCategories()
   } catch (err) {
     cartStore.showToast(err.message || '批次更新失敗')
@@ -536,14 +547,8 @@ onMounted(async () => {
               placeholder="搜尋書名、ISBN、作者..."
               class="border border-stone-300 rounded px-3 py-1.5 text-xs w-64 outline-none focus:border-emerald-700"
             />
-            <select v-model="batchStatus" class="border border-stone-300 rounded px-2.5 py-1.5 text-xs outline-none">
-              <option :value="0">上架中 (0)</option>
-              <option :value="1">缺貨中 (1)</option>
-              <option :value="2">預購中 (2)</option>
-              <option :value="3">已絕版 (3)</option>
-            </select>
             <button
-              @click="applyBatchStatus"
+              @click="openBatchStatusModal"
               class="px-3 py-1.5 bg-stone-800 hover:bg-stone-700 text-white text-xs font-bold rounded cursor-pointer"
             >
               批次更新狀態 ({{ selectedBookIds.length }})
@@ -926,6 +931,46 @@ onMounted(async () => {
         <div class="flex justify-end gap-2 pt-2">
           <button @click="showBookModal = false" class="px-4 py-2 text-xs border border-stone-300 rounded cursor-pointer">取消</button>
           <button @click="saveBook" class="px-4 py-2 text-xs bg-emerald-700 text-white font-bold rounded cursor-pointer">儲存書籍</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 批次更新書籍狀態 Modal -->
+    <div
+      v-if="showBatchStatusModal"
+      class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+      @mousedown="modalBackdropDown = $event.target === $event.currentTarget"
+      @mouseup="if (modalBackdropDown && $event.target === $event.currentTarget) showBatchStatusModal = false; modalBackdropDown = false"
+    >
+      <div class="bg-white w-full max-w-sm rounded-sm shadow-xl border border-stone-200 p-5 space-y-4">
+        <h3 class="text-base font-bold text-stone-900">批次更新書籍狀態 (BBS-F-009)</h3>
+        <p class="text-xs text-stone-600">
+          已選取 <strong class="text-emerald-800">{{ selectedBookIds.length }}</strong> 本書籍，請選擇要統一變更的狀態：
+        </p>
+        <div class="space-y-2 text-xs">
+          <label class="flex items-center gap-2 p-2.5 border border-stone-200 rounded-xs cursor-pointer hover:bg-stone-50">
+            <input type="radio" :value="0" v-model="batchStatus" />
+            <span class="font-bold text-emerald-800">0 - 上架中</span>
+          </label>
+          <label class="flex items-center gap-2 p-2.5 border border-stone-200 rounded-xs cursor-pointer hover:bg-stone-50">
+            <input type="radio" :value="1" v-model="batchStatus" />
+            <span class="font-bold text-rose-700">1 - 缺貨中</span>
+          </label>
+          <label class="flex items-center gap-2 p-2.5 border border-stone-200 rounded-xs cursor-pointer hover:bg-stone-50">
+            <input type="radio" :value="2" v-model="batchStatus" />
+            <span class="font-bold text-amber-700">2 - 預購中</span>
+          </label>
+          <label class="flex items-center gap-2 p-2.5 border border-stone-200 rounded-xs cursor-pointer hover:bg-stone-50">
+            <input type="radio" :value="3" v-model="batchStatus" />
+            <span class="font-bold text-stone-700">3 - 已絕版</span>
+          </label>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button @click="showBatchStatusModal = false" class="px-4 py-2 text-xs border border-stone-300 rounded cursor-pointer">取消</button>
+          <button @click="applyBatchStatus" class="px-4 py-2 text-xs bg-emerald-700 text-white font-bold rounded flex items-center gap-1 cursor-pointer">
+            <Check class="w-3.5 h-3.5" />
+            <span>確認套用</span>
+          </button>
         </div>
       </div>
     </div>
