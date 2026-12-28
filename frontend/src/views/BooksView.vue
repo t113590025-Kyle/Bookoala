@@ -1,9 +1,11 @@
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useCartStore } from '../stores/cartStore'
+import { useAuthStore } from '../stores/authStore'
+import BookDetailModal from '../components/BookDetailModal.vue'
 import {
-  Search, ShoppingCart, BookOpen, User, Star, X, SlidersHorizontal,
-  ChevronLeft, ChevronRight, ArrowLeft
+  Search, ShoppingCart, BookOpen, User, X, SlidersHorizontal,
+  ChevronLeft, ChevronRight, ArrowLeft, LogOut, ShieldCheck, Menu, ClipboardList
 } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -13,13 +15,35 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['go-home', 'open-cart'])
+const emit = defineEmits(['go-home', 'open-cart', 'open-admin', 'open-member'])
 const cartStore = useCartStore()
+const authStore = useAuthStore()
+
+const showMemberMenu = ref(false)
+const memberMenuRef = ref(null)
+
+const handleOutsideClick = (e) => {
+  if (showMemberMenu.value && memberMenuRef.value && !memberMenuRef.value.contains(e.target)) {
+    showMemberMenu.value = false
+  }
+}
+
+const handleLogout = () => {
+  showMemberMenu.value = false
+  authStore.logout()
+  cartStore.clearLocalCart()
+  cartStore.showToast('已登出帳號')
+}
 
 onMounted(() => {
   if (cartStore.books.length === 0) {
     cartStore.fetchBooksAndCategories()
   }
+  document.addEventListener('click', handleOutsideClick)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', handleOutsideClick)
 })
 
 const selectedCategory = ref(props.initialCategory || '全站書籍')
@@ -45,6 +69,7 @@ const processedBooks = computed(() => {
   const filtered = cartStore.books.filter((book) => {
     const matchCat =
       selectedCategory.value === '全站書籍' ||
+      book.categoryNames?.includes(selectedCategory.value) ||
       book.parentCategory === selectedCategory.value ||
       book.subCategory === selectedCategory.value
 
@@ -103,20 +128,6 @@ const activeBook = ref(null)
 
 <template>
   <div class="flex-1 flex flex-col">
-    <!-- 最頂部快捷列 -->
-    <div class="bg-stone-800 text-stone-300 text-xs">
-      <div class="max-w-[1220px] mx-auto px-4 h-8 flex items-center justify-between">
-        <span>歡迎來到 Bookoala 線上書店系統 (BBS 1.0.0)</span>
-        <div class="flex items-center gap-4">
-          <button @click="emit('go-home')" class="hover:text-white cursor-pointer">書城首頁</button>
-          <span>|</span>
-          <button @click="emit('open-cart')" class="hover:text-white cursor-pointer">我的購物車 ({{ cartStore.totalCount }})</button>
-          <span>|</span>
-          <button @click="cartStore.showToast('後台管理系統 (MMS/BMS) 入口')" class="hover:text-amber-300 cursor-pointer">店員後台</button>
-        </div>
-      </div>
-    </div>
-
     <!-- 主導覽與搜尋列 -->
     <header class="bg-white border-b-2 border-emerald-700 sticky top-0 z-30 shadow-xs">
       <div class="max-w-[1220px] mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
@@ -165,8 +176,26 @@ const activeBook = ref(null)
         </div>
 
         <div class="flex items-center gap-3 shrink-0">
+          <div v-if="authStore.isMemberLoggedIn" class="flex items-center gap-1.5 px-3 py-2 text-sm text-emerald-800 font-medium border border-emerald-200 rounded bg-emerald-50">
+            <User class="w-4 h-4" />
+            <span>{{ authStore.user.name || authStore.user.email }}</span>
+          </div>
+          <div v-else-if="authStore.isStaffLoggedIn" class="flex items-center gap-2">
+            <div class="flex items-center gap-1.5 px-3 py-2 text-sm text-amber-800 font-medium border border-amber-300 rounded bg-amber-50">
+              <User class="w-4 h-4" />
+              <span>店員：{{ authStore.staff.name }}</span>
+            </div>
+            <button
+              @click="handleLogout"
+              title="登出"
+              class="p-2 text-stone-500 hover:text-rose-600 border border-stone-300 rounded bg-stone-50 hover:bg-white transition cursor-pointer"
+            >
+              <LogOut class="w-4 h-4" />
+            </button>
+          </div>
           <button
-            @click="cartStore.showToast('會員登入 / 註冊介面 (AMMS)')"
+            v-else
+            @click="authStore.openAuthModal('member-login')"
             class="flex items-center gap-1.5 px-3 py-2 text-sm text-stone-700 hover:text-emerald-700 border border-stone-300 rounded bg-stone-50 hover:bg-white transition cursor-pointer"
           >
             <User class="w-4 h-4" />
@@ -174,6 +203,16 @@ const activeBook = ref(null)
           </button>
 
           <button
+            v-if="authStore.isStaffLoggedIn"
+            @click="emit('open-admin')"
+            class="flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-stone-950 font-bold text-sm rounded shadow-xs transition cursor-pointer"
+          >
+            <ShieldCheck class="w-4 h-4" />
+            <span>店員後台</span>
+          </button>
+
+          <button
+            v-else
             @click="emit('open-cart')"
             class="flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-stone-950 font-bold text-sm rounded shadow-xs transition cursor-pointer"
           >
@@ -183,6 +222,44 @@ const activeBook = ref(null)
               {{ cartStore.totalCount }}
             </span>
           </button>
+
+          <div v-if="authStore.isMemberLoggedIn" ref="memberMenuRef" class="relative">
+            <button
+              @click="showMemberMenu = !showMemberMenu"
+              title="會員選單"
+              class="p-2 bg-white text-stone-900 border border-stone-300 rounded hover:bg-stone-100 transition cursor-pointer flex items-center justify-center"
+            >
+              <Menu class="w-5 h-5" />
+            </button>
+
+            <div
+              v-if="showMemberMenu"
+              class="absolute right-0 mt-1.5 w-44 bg-white border border-stone-200 rounded-sm shadow-lg py-1 z-50 text-sm"
+            >
+              <button
+                @click="showMemberMenu = false; emit('open-member', 'profile')"
+                class="w-full px-3.5 py-2 text-left text-stone-700 hover:bg-emerald-50 hover:text-emerald-800 flex items-center gap-2 cursor-pointer"
+              >
+                <User class="w-4 h-4" />
+                <span>個人資料</span>
+              </button>
+              <button
+                @click="showMemberMenu = false; emit('open-member', 'orders')"
+                class="w-full px-3.5 py-2 text-left text-stone-700 hover:bg-emerald-50 hover:text-emerald-800 flex items-center gap-2 cursor-pointer"
+              >
+                <ClipboardList class="w-4 h-4" />
+                <span>我的訂單</span>
+              </button>
+              <div class="border-t border-stone-100 my-1"></div>
+              <button
+                @click="handleLogout"
+                class="w-full px-3.5 py-2 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
+              >
+                <LogOut class="w-4 h-4" />
+                <span>登出</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </header>
@@ -222,19 +299,44 @@ const activeBook = ref(null)
               </button>
             </div>
 
-            <ul v-if="cat.expanded && cat.children && cat.children.length > 0" class="bg-[#faf9f5] border-t border-stone-200 py-1.5 px-4 space-y-1">
-              <li
-                v-for="sub in cat.children"
-                :key="sub.category_id"
-                @click="selectedCategory = sub.name"
-                :class="[
-                  'py-1 px-2 text-xs rounded cursor-pointer transition',
-                  selectedCategory === sub.name
-                    ? 'bg-emerald-700 text-white font-semibold'
-                    : 'text-stone-600 hover:text-emerald-700 hover:bg-stone-200/50'
-                ]"
-              >
-                {{ sub.name }}
+            <ul v-if="cat.expanded && cat.children && cat.children.length > 0" class="bg-[#faf9f5] border-t border-stone-200 py-1.5 px-3 space-y-1">
+              <li v-for="sub in cat.children" :key="sub.category_id">
+                <div
+                  :class="[
+                    'flex items-center justify-between py-1 px-2 text-xs rounded cursor-pointer transition',
+                    selectedCategory === sub.name
+                      ? 'bg-emerald-700 text-white font-semibold'
+                      : 'text-stone-700 hover:text-emerald-700 hover:bg-stone-200/50'
+                  ]"
+                >
+                  <span @click="selectedCategory = sub.name" class="flex-1">
+                    {{ sub.name }}
+                  </span>
+                  <button
+                    v-if="sub.children && sub.children.length > 0"
+                    @click.stop="toggleExpand(sub)"
+                    class="w-4 h-4 flex items-center justify-center font-bold cursor-pointer opacity-75 hover:opacity-100"
+                  >
+                    {{ sub.expanded ? '−' : '+' }}
+                  </button>
+                </div>
+
+                <!-- 第三層分類 -->
+                <ul v-if="sub.expanded && sub.children && sub.children.length > 0" class="mt-1 ml-3 pl-2 border-l border-stone-300 space-y-0.5">
+                  <li
+                    v-for="leaf in sub.children"
+                    :key="leaf.category_id"
+                    @click="selectedCategory = leaf.name"
+                    :class="[
+                      'py-1 px-2 text-[11px] rounded cursor-pointer transition',
+                      selectedCategory === leaf.name
+                        ? 'bg-emerald-700 text-white font-semibold'
+                        : 'text-stone-600 hover:text-emerald-700 hover:bg-stone-200/50'
+                    ]"
+                  >
+                    {{ leaf.name }}
+                  </li>
+                </ul>
               </li>
             </ul>
           </li>
@@ -404,62 +506,10 @@ const activeBook = ref(null)
     </div>
 
     <!-- 書籍詳細資訊彈窗 -->
-    <div v-if="activeBook" class="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div class="fixed inset-0 bg-black/50" @click="activeBook = null"></div>
-      <div class="relative bg-white border border-stone-300 rounded-lg max-w-xl w-full p-6 z-10 shadow-xl space-y-4">
-        <div class="flex justify-between items-start gap-4">
-          <div class="flex gap-4">
-            <div
-              :class="[
-                'w-32 h-32 shrink-0 border border-stone-200 rounded-xs flex items-center justify-center overflow-hidden',
-                activeBook.coverUrl ? 'bg-white p-2' : `bg-gradient-to-br p-3 text-white text-xs font-bold ${activeBook.coverColor}`
-              ]"
-            >
-              <img v-if="activeBook.coverUrl" :src="activeBook.coverUrl" :alt="activeBook.title" class="w-full h-full object-contain" />
-              <span v-else>{{ activeBook.title }}</span>
-            </div>
-            <div class="space-y-1.5">
-              <span :class="['inline-block text-[11px] font-bold px-2 py-0.5', getStatusBadge(activeBook).cls]">
-                {{ getStatusBadge(activeBook).text }}
-              </span>
-              <h3 class="text-lg font-bold text-stone-900">{{ activeBook.title }}</h3>
-              <p class="text-xs text-stone-600">作者：{{ activeBook.author }} ｜ 出版社：{{ activeBook.publisher }}</p>
-              <p class="text-xs font-mono text-stone-500">ISBN：{{ activeBook.isbn }}</p>
-              <div class="flex items-center gap-3 pt-1">
-                <span class="text-xl font-extrabold text-rose-600">NT$ {{ activeBook.price }}</span>
-                <span class="text-xs text-stone-500">現有庫存：{{ activeBook.quantity }} 本</span>
-                <span class="flex items-center gap-0.5 text-xs text-amber-600 font-bold">
-                  <Star class="w-3.5 h-3.5 fill-amber-400" /> {{ activeBook.rating }}
-                </span>
-              </div>
-            </div>
-          </div>
-          <button @click="activeBook = null" class="text-stone-400 hover:text-stone-700 cursor-pointer">
-            <X class="w-5 h-5" />
-          </button>
-        </div>
-
-        <div class="border-t border-stone-200 pt-3">
-          <h4 class="text-xs font-bold text-stone-700 mb-1">書籍簡介</h4>
-          <p class="text-sm text-stone-600 leading-relaxed">{{ activeBook.description }}</p>
-        </div>
-
-        <div class="flex justify-end gap-2 pt-2">
-          <button @click="activeBook = null" class="px-4 py-2 text-xs border border-stone-300 rounded hover:bg-stone-100 cursor-pointer">
-            關閉
-          </button>
-          <button
-            @click="cartStore.addToCart(activeBook); activeBook = null"
-            :disabled="activeBook.quantity <= 0 || activeBook.status === 1"
-            :class="[
-              'px-5 py-2 text-xs font-bold rounded text-white',
-              activeBook.quantity > 0 && activeBook.status !== 1 ? 'bg-emerald-700 hover:bg-emerald-800 cursor-pointer' : 'bg-stone-400 cursor-not-allowed'
-            ]"
-          >
-            加入購物車
-          </button>
-        </div>
-      </div>
-    </div>
+    <BookDetailModal
+      :book="activeBook"
+      @close="activeBook = null"
+      @add-to-cart="cartStore.addToCart"
+    />
   </div>
 </template>

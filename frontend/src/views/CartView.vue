@@ -1,34 +1,90 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useCartStore } from '../stores/cartStore'
+import { useAuthStore } from '../stores/authStore'
+import { apiRequest } from '../api/client'
 import {
-  BookOpen, Trash2, ArrowLeft, CreditCard, Truck, Check, Plus, Minus
+  BookOpen, Trash2, ArrowLeft, CreditCard, Truck, Check, Plus, Minus, User, ShieldCheck, XCircle
 } from 'lucide-vue-next'
 
-const emit = defineEmits(['go-home'])
+const emit = defineEmits(['go-home', 'open-orders'])
 const cartStore = useCartStore()
+const authStore = useAuthStore()
 
 // 結帳步驟：1 (購物車) | 2 (選擇配送與付款資訊) | 3 (完成訂單)
 const checkoutStep = ref(1)
+const isSubmitting = ref(false)
 
 // 對應 SRS Order 資料表欄位 (payment_method: 0 線上支付, 1 貨到付款)
 const orderForm = ref({
-  receiverName: '吳梓暟',
-  phone: '0912-345-678',
-  address: '台北市大安區忠孝東路三段1號（國立臺北科技大學）',
+  receiverName: authStore.user?.name || '',
+  phone: authStore.user?.phone_no || '',
+  address: authStore.user?.address || '',
   payment_method: 0
 })
-const createdOrderId = ref('')
 
-const submitOrder = () => {
+watch(
+  () => authStore.user,
+  (u) => {
+    if (u) {
+      if (!orderForm.value.receiverName) orderForm.value.receiverName = u.name || ''
+      if (!orderForm.value.phone) orderForm.value.phone = u.phone_no || ''
+      if (!orderForm.value.address) orderForm.value.address = u.address || ''
+    }
+  },
+  { immediate: true }
+)
+
+const createdOrderId = ref('')
+const createdOrderTotal = ref(0)
+const createdPaymentMethod = ref(0)
+const createdPaymentStatus = ref(0)
+const showPaymentGateway = ref(false)
+const isProcessingPayment = ref(false)
+
+const submitOrder = async () => {
   if (!orderForm.value.receiverName.trim() || !orderForm.value.address.trim()) {
     cartStore.showToast('請完整填寫收件人姓名與配送地址')
     return
   }
-  createdOrderId.value = 'ORD' + Date.now().toString().slice(-8)
-  cartStore.completeCheckout()
-  checkoutStep.value = 3
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  isSubmitting.value = true
+  try {
+    const order = await cartStore.checkout(orderForm.value)
+    createdOrderId.value = String(order.order_id)
+    createdOrderTotal.value = Number(order.total_price)
+    createdPaymentMethod.value = order.payment_method
+    createdPaymentStatus.value = order.payment_status
+
+    if (order.payment_method === 0) {
+      showPaymentGateway.value = true
+    } else {
+      checkoutStep.value = 3
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  } catch (err) {
+    cartStore.showToast(err.message || '建立訂單失敗，請稍後再試')
+  } finally {
+    isSubmitting.value = false
+  }
+}
+
+const simulatePay = async (success) => {
+  isProcessingPayment.value = true
+  try {
+    const res = await apiRequest(`/orders/${createdOrderId.value}/pay`, {
+      method: 'POST',
+      body: JSON.stringify({ success })
+    })
+    createdPaymentStatus.value = res.order.payment_status
+    showPaymentGateway.value = false
+    checkoutStep.value = 3
+    cartStore.showToast(success ? '線上付款成功！' : '模擬付款失敗，您可在訂單中重新付款')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  } catch (err) {
+    cartStore.showToast(err.message || '付款處理失敗')
+  } finally {
+    isProcessingPayment.value = false
+  }
 }
 </script>
 
@@ -91,8 +147,29 @@ const submitOrder = () => {
             <div class="col-span-1"></div>
           </div>
 
+          <!-- 未登入提示 (BBS-B-802) -->
+          <div v-if="!authStore.isMemberLoggedIn" class="py-20 text-center space-y-4">
+            <p class="text-stone-600 text-sm">請先登入會員帳號，即可查看並同步您的購物車</p>
+            <div class="flex items-center justify-center gap-3">
+              <button
+                @click="authStore.openAuthModal('member-login', () => cartStore.fetchCart())"
+                class="inline-flex items-center gap-1.5 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium rounded cursor-pointer"
+              >
+                <User class="w-4 h-4" />
+                <span>立即登入 / 註冊</span>
+              </button>
+              <button
+                @click="emit('go-home')"
+                class="inline-flex items-center gap-1.5 px-5 py-2.5 border border-stone-300 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded cursor-pointer"
+              >
+                <ArrowLeft class="w-4 h-4" />
+                <span>返回書店逛逛</span>
+              </button>
+            </div>
+          </div>
+
           <!-- 空購物車 -->
-          <div v-if="cartStore.items.length === 0" class="py-20 text-center space-y-4">
+          <div v-else-if="cartStore.items.length === 0" class="py-20 text-center space-y-4">
             <p class="text-stone-500 text-sm">您的購物車目前沒有任何書籍</p>
             <button
               @click="emit('go-home')"
@@ -288,8 +365,12 @@ const submitOrder = () => {
             <button @click="checkoutStep = 1" class="px-5 py-2.5 border border-stone-300 bg-white text-sm text-stone-700 hover:bg-stone-100 rounded-xs cursor-pointer">
               ← 返回修改購物車
             </button>
-            <button @click="submitOrder" class="px-8 py-2.5 bg-[#8b2626] hover:bg-[#731e1e] text-white text-sm font-bold rounded-xs cursor-pointer">
-              確認送出訂單
+            <button
+              @click="submitOrder"
+              :disabled="isSubmitting"
+              class="px-8 py-2.5 bg-[#8b2626] hover:bg-[#731e1e] disabled:opacity-50 text-white text-sm font-bold rounded-xs cursor-pointer"
+            >
+              {{ isSubmitting ? '訂單建立中...' : '確認送出訂單' }}
             </button>
           </div>
         </section>
@@ -298,18 +379,51 @@ const submitOrder = () => {
       <!-- ==================== 步驟 3：完成訂單 ==================== -->
       <template v-else>
         <section class="bg-white border border-stone-200 shadow-2xs p-10 text-center space-y-4">
-          <div class="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
-            <Check class="w-8 h-8" />
+          <div
+            :class="[
+              'w-14 h-14 rounded-full flex items-center justify-center mx-auto',
+              createdPaymentStatus === 2 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
+            ]"
+          >
+            <XCircle v-if="createdPaymentStatus === 2" class="w-8 h-8" />
+            <Check v-else class="w-8 h-8" />
           </div>
-          <h2 class="text-2xl font-extrabold text-stone-900">訂單已成功建立！</h2>
+          <h2 class="text-2xl font-extrabold text-stone-900">
+            {{ createdPaymentStatus === 2 ? '訂單已建立，但線上付款失敗' : '訂單已成功建立！' }}
+          </h2>
           <p class="text-sm text-stone-600">
-            訂單編號：<span class="font-mono font-bold text-emerald-800">{{ createdOrderId }}</span>
-            ｜ 訂單狀態：<span class="font-bold text-amber-700">待出貨（status = 0）</span>
+            訂單編號：<span class="font-mono font-bold text-emerald-800">#{{ createdOrderId }}</span>
+            ｜ 付款狀態：
+            <span
+              :class="[
+                'font-bold',
+                createdPaymentStatus === 1 ? 'text-emerald-700' : createdPaymentStatus === 2 ? 'text-rose-600' : 'text-amber-700'
+              ]"
+            >
+              {{
+                createdPaymentStatus === 1
+                  ? '已付款（線上支付）'
+                  : createdPaymentStatus === 2
+                    ? '付款失敗（可重新付款）'
+                    : '未付款（貨到付款）'
+              }}
+            </span>
+            ｜ 訂單狀態：<span class="font-bold text-amber-700">待出貨</span>
           </p>
           <p class="text-xs text-stone-500 max-w-md mx-auto leading-relaxed">
             系統已自動完成庫存數量扣減，並快照記錄各書籍成交單價（Order_item.unit_price）。待訂單狀態更新為「已取貨」後，即可撰寫星等與書評。
           </p>
-          <div class="pt-4">
+          <div class="pt-4 flex flex-wrap items-center justify-center gap-3">
+            <button
+              v-if="createdPaymentMethod === 0 && createdPaymentStatus !== 1"
+              @click="showPaymentGateway = true"
+              class="px-6 py-2.5 bg-amber-500 hover:bg-amber-600 text-stone-950 text-sm font-bold rounded-xs cursor-pointer"
+            >
+              重新前往線上付款
+            </button>
+            <button @click="emit('open-orders')" class="px-6 py-2.5 bg-stone-800 hover:bg-stone-900 text-white text-sm font-bold rounded-xs cursor-pointer">
+              查看我的訂單
+            </button>
             <button @click="emit('go-home')" class="px-6 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold rounded-xs cursor-pointer">
               返回書城首頁
             </button>
@@ -317,5 +431,58 @@ const submitOrder = () => {
         </section>
       </template>
     </main>
+
+    <!-- 模擬第三方線上金流閘道彈窗 (FMS) -->
+    <div v-if="showPaymentGateway" class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+      <div class="bg-white w-full max-w-md rounded-sm shadow-2xl border border-stone-200 overflow-hidden">
+        <div class="bg-stone-900 text-white px-5 py-3.5 flex items-center justify-between">
+          <div class="flex items-center gap-2 text-sm font-bold">
+            <ShieldCheck class="w-4 h-4 text-emerald-400" />
+            <span>模擬第三方金流閘道 (FMS)</span>
+          </div>
+          <span class="text-[11px] text-amber-300 font-mono">SSL 模擬測試頁</span>
+        </div>
+
+        <div class="p-6 space-y-4 text-xs">
+          <div class="bg-stone-50 border border-stone-200 p-4 rounded-xs space-y-1.5">
+            <div class="flex justify-between">
+              <span class="text-stone-500">特約商店</span>
+              <span class="font-bold text-stone-800">Bookoala 線上書店</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-stone-500">訂單編號</span>
+              <span class="font-mono font-bold text-stone-900">#{{ createdOrderId }}</span>
+            </div>
+            <div class="flex justify-between text-sm pt-1.5 border-t border-stone-200">
+              <span class="text-stone-600 font-bold">應付金額</span>
+              <span class="font-extrabold text-[#9e2a2b]">NT$ {{ createdOrderTotal.toLocaleString() }}</span>
+            </div>
+          </div>
+
+          <div class="border border-stone-200 rounded-xs p-3 space-y-1 bg-white">
+            <div class="text-stone-500">模擬測試信用卡</div>
+            <div class="font-mono font-bold text-sm text-stone-800">4242 •••• •••• 4242</div>
+            <div class="text-[11px] text-stone-400">效期 12/28 ｜ 安全碼 888</div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 pt-2">
+            <button
+              @click="simulatePay(false)"
+              :disabled="isProcessingPayment"
+              class="py-2.5 border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold rounded-xs cursor-pointer disabled:opacity-50"
+            >
+              模擬付款失敗
+            </button>
+            <button
+              @click="simulatePay(true)"
+              :disabled="isProcessingPayment"
+              class="py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xs cursor-pointer disabled:opacity-50"
+            >
+              {{ isProcessingPayment ? '處理中...' : '模擬付款成功' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>

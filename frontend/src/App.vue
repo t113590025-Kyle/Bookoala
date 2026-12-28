@@ -1,20 +1,39 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useCartStore } from './stores/cartStore'
+import { useAuthStore } from './stores/authStore'
 import HomeView from './views/HomeView.vue'
 import BooksView from './views/BooksView.vue'
 import CartView from './views/CartView.vue'
+import AdminView from './views/AdminView.vue'
+import MemberView from './views/MemberView.vue'
+import AuthModal from './components/AuthModal.vue'
 import { Check } from 'lucide-vue-next'
 
 const cartStore = useCartStore()
-const currentView = ref('home') // 'home' | 'books' | 'cart'
+const authStore = useAuthStore()
+const currentView = ref('home') // 'home' | 'books' | 'cart' | 'admin' | 'member'
 const initialBooksCategory = ref('全站書籍')
+const initialMemberTab = ref('profile')
 
 const openBooksPage = (category = '全站書籍') => {
   initialBooksCategory.value = category
   currentView.value = 'books'
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
+
+const openMemberPage = (tab = 'profile') => {
+  initialMemberTab.value = tab
+  currentView.value = 'member'
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+onMounted(async () => {
+  await authStore.initAuth()
+  if (authStore.isMemberLoggedIn) {
+    await cartStore.fetchCart()
+  }
+})
 </script>
 
 <template>
@@ -24,6 +43,8 @@ const openBooksPage = (category = '全站書籍') => {
       v-if="currentView === 'home'"
       @open-cart="currentView = 'cart'"
       @open-books="openBooksPage"
+      @open-admin="currentView = 'admin'"
+      @open-member="openMemberPage"
     />
 
     <!-- 全部書籍與分頁總覽頁 -->
@@ -32,13 +53,33 @@ const openBooksPage = (category = '全站書籍') => {
       :initial-category="initialBooksCategory"
       @go-home="currentView = 'home'"
       @open-cart="currentView = 'cart'"
+      @open-admin="currentView = 'admin'"
+      @open-member="openMemberPage"
+    />
+
+    <!-- 會員中心 (AMMS / OLMS / BRMS) -->
+    <MemberView
+      v-else-if="currentView === 'member'"
+      :initial-tab="initialMemberTab"
+      @go-home="currentView = 'home'"
+      @open-cart="currentView = 'cart'"
+    />
+
+    <!-- 店員後台 (MMS / BMS / OLMS) -->
+    <AdminView
+      v-else-if="currentView === 'admin'"
+      @go-home="currentView = 'home'"
     />
 
     <!-- 購物車頁 -->
     <CartView
       v-else
       @go-home="currentView = 'home'"
+      @open-orders="openMemberPage('orders')"
     />
+
+    <!-- 會員 / 店員登入註冊彈窗 -->
+    <AuthModal @staff-logged-in="currentView = 'admin'" />
 
     <!-- 全局 Toast 通知 -->
     <Transition
