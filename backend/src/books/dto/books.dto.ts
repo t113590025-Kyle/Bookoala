@@ -49,9 +49,14 @@ export class QueryBooksDto {
 }
 
 export class CreateBookDto {
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
-  publisher_id: number;
+  publisher_id?: number;
+
+  @IsOptional()
+  @IsString()
+  publisher_name?: string;
 
   @IsString()
   isbn: string;
@@ -90,6 +95,11 @@ export class CreateBookDto {
 
   @IsOptional()
   @IsArray()
+  @IsString({ each: true })
+  author_names?: string[];
+
+  @IsOptional()
+  @IsArray()
   @Type(() => Number)
   @IsInt({ each: true })
   category_ids?: number[];
@@ -100,6 +110,10 @@ export class UpdateBookDto {
   @Type(() => Number)
   @IsInt()
   publisher_id?: number;
+
+  @IsOptional()
+  @IsString()
+  publisher_name?: string;
 
   @IsOptional()
   @IsString()
@@ -139,6 +153,11 @@ export class UpdateBookDto {
   @Type(() => Number)
   @IsInt({ each: true })
   author_ids?: number[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  author_names?: string[];
 
   @IsOptional()
   @IsArray()

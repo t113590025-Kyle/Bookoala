@@ -1,8 +1,10 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import type { PoolClient } from 'pg';
 import { DatabaseService } from '../database/database.service.js';
 import { CacheService } from '../cache/cache.module.js';
 import type {
@@ -326,6 +328,72 @@ export class BooksService {
     return book;
   }
 
+  private async resolvePublisherId(
+    client: PoolClient,
+    publisherId?: number,
+    publisherName?: string,
+  ): Promise<string> {
+    if (publisherId) {
+      return String(publisherId);
+    }
+    const trimmed = publisherName?.trim();
+    if (!trimmed) {
+      throw new BadRequestException('請輸入或選擇出版社');
+    }
+
+    const existing = await client.query<{ publisher_id: string }>(
+      'SELECT publisher_id FROM publisher WHERE LOWER(TRIM(publisher_name)) = LOWER($1) LIMIT 1',
+      [trimmed],
+    );
+    if (existing.rows.length > 0) {
+      return existing.rows[0].publisher_id;
+    }
+
+    const nextId = await this.db.getNextId('publisher', 'publisher_id', client);
+    try {
+      await client.query(
+        'INSERT INTO publisher (publisher_id, publisher_name, phone_no, email) VALUES ($1, $2, NULL, NULL)',
+        [nextId, trimmed],
+      );
+    } catch {
+      await client.query(
+        'INSERT INTO publisher (publisher_id, publisher_name, phone_no, email) VALUES ($1, $2, $3, $4)',
+        [nextId, trimmed, `pending-${nextId}`, `publisher-${nextId}@bookoala.local`],
+      );
+    }
+    return nextId;
+  }
+
+  private async resolveAuthorIds(
+    client: PoolClient,
+    authorIds?: number[],
+    authorNames?: string[],
+  ): Promise<string[]> {
+    const resolved = new Set<string>((authorIds ?? []).map(String));
+
+    for (const rawName of authorNames ?? []) {
+      const trimmed = rawName.trim();
+      if (!trimmed) continue;
+
+      const existing = await client.query<{ author_id: string }>(
+        'SELECT author_id FROM author WHERE LOWER(TRIM(name)) = LOWER($1) LIMIT 1',
+        [trimmed],
+      );
+      if (existing.rows.length > 0) {
+        resolved.add(existing.rows[0].author_id);
+      } else {
+        const nextId = await this.db.getNextId('author', 'author_id', client);
+        await client.query(
+          'INSERT INTO author (author_id, name) VALUES ($1, $2)',
+          [nextId, trimmed],
+        );
+        resolved.add(nextId);
+      }
+    }
+
+    return Array.from(resolved);
+  }
+
   async create(dto: CreateBookDto) {
     const existingIsbn = await this.db.queryOne<{ book_id: number }>(
       'SELECT book_id FROM book WHERE isbn = $1',
@@ -336,6 +404,11 @@ export class BooksService {
     }
 
     const createdId = await this.db.transaction(async (client) => {
+      const resolvedPublisherId = await this.resolvePublisherId(
+        client,
+        dto.publisher_id,
+        dto.publisher_name,
+      );
       const nextBookId = await this.db.getNextId('book', 'book_id', client);
       const bookRes = await client.query<{ book_id: number }>(
         `INSERT INTO book (
@@ -346,7 +419,7 @@ export class BooksService {
          RETURNING book_id`,
         [
           nextBookId,
-          dto.publisher_id,
+          resolvedPublisherId,
           dto.isbn.trim(),
           dto.title.trim(),
           dto.price,
@@ -358,13 +431,16 @@ export class BooksService {
       );
       const bookId = bookRes.rows[0].book_id;
 
-      if (dto.author_ids?.length) {
-        for (const authorId of dto.author_ids) {
-          await client.query(
-            'INSERT INTO author_book (author_id, book_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-            [authorId, bookId],
-          );
-        }
+      const resolvedAuthorIds = await this.resolveAuthorIds(
+        client,
+        dto.author_ids,
+        dto.author_names,
+      );
+      for (const authorId of resolvedAuthorIds) {
+        await client.query(
+          'INSERT INTO author_book (author_id, book_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+          [authorId, String(bookId)],
+        );
       }
 
       if (dto.category_ids?.length) {
@@ -372,7 +448,7 @@ export class BooksService {
           await client.query(
             `INSERT INTO book_category (category_id, book_id, is_primary, sort_order, created_at)
              VALUES ($1, $2, $3, $4, NOW()) ON CONFLICT DO NOTHING`,
-            [dto.category_ids[i], bookId, i === 0 ? 1 : 0, i + 1],
+            [String(dto.category_ids[i]), String(bookId), i === 0 ? 1 : 0, i + 1],
           );
         }
       }
@@ -404,6 +480,15 @@ export class BooksService {
     }
 
     await this.db.transaction(async (client) => {
+      let resolvedPublisherId: string | null = null;
+      if (dto.publisher_id !== undefined || dto.publisher_name !== undefined) {
+        resolvedPublisherId = await this.resolvePublisherId(
+          client,
+          dto.publisher_id,
+          dto.publisher_name,
+        );
+      }
+
       await client.query(
         `UPDATE book
          SET publisher_id = COALESCE($1, publisher_id),
@@ -417,7 +502,7 @@ export class BooksService {
              updated_at = NOW()
          WHERE book_id = $9`,
         [
-          dto.publisher_id ?? null,
+          resolvedPublisherId,
           dto.isbn?.trim() ?? null,
           dto.title?.trim() ?? null,
           dto.price ?? null,
@@ -429,14 +514,19 @@ export class BooksService {
         ],
       );
 
-      if (dto.author_ids !== undefined) {
+      if (dto.author_ids !== undefined || dto.author_names !== undefined) {
+        const resolvedAuthorIds = await this.resolveAuthorIds(
+          client,
+          dto.author_ids,
+          dto.author_names,
+        );
         await client.query('DELETE FROM author_book WHERE book_id = $1', [
           String(bookId),
         ]);
-        for (const authorId of dto.author_ids) {
+        for (const authorId of resolvedAuthorIds) {
           await client.query(
             'INSERT INTO author_book (author_id, book_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-            [String(authorId), String(bookId)],
+            [authorId, String(bookId)],
           );
         }
       }

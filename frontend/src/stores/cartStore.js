@@ -81,6 +81,10 @@ export const useCartStore = defineStore('cart', () => {
       isbn: b.isbn,
       title: b.title,
       author: authors.length > 0 ? authors.join('、') : '佚名',
+      authorsList: (b.authors || []).map((a) => ({
+        author_id: String(a.author_id),
+        name: a.name
+      })),
       author_ids: (b.authors || []).map((a) => String(a.author_id)),
       publisher: b.publisher_name || '未知出版社',
       parentCategory: parentCatName,

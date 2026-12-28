@@ -130,6 +130,139 @@ const fetchMetaOptions = async () => {
   }
 }
 
+// 正規化字串（忽略空白與常見標點，協助同人不同譯名比對）
+const normalizeName = (str) =>
+  String(str || '')
+    .toLowerCase()
+    .replace(/[\s.·・‧\-_'"]/g, '')
+
+const hasOverlapToken = (a, b) => {
+  const na = normalizeName(a)
+  const nb = normalizeName(b)
+  if (na.length < 2 || nb.length < 2) return false
+  for (let i = 0; i <= na.length - 2; i++) {
+    const sub = na.slice(i, i + 2)
+    if (nb.includes(sub)) return true
+  }
+  return false
+}
+
+// 出版社 Autocomplete
+const publisherQuery = ref('')
+const showPublisherDropdown = ref(false)
+
+const filteredPublishers = computed(() => {
+  const q = normalizeName(publisherQuery.value)
+  const list = metaOptions.value.publishers || []
+  if (!q) return list.slice(0, 8)
+  return list.filter((p) => normalizeName(p.publisher_name).includes(q)).slice(0, 8)
+})
+
+const selectPublisher = (p) => {
+  bookForm.value.publisher_id = String(p.publisher_id)
+  publisherQuery.value = p.publisher_name
+  showPublisherDropdown.value = false
+}
+
+const onPublisherInput = () => {
+  bookForm.value.publisher_id = ''
+  showPublisherDropdown.value = true
+}
+
+const hidePublisherDropdownDelayed = () => {
+  setTimeout(() => {
+    showPublisherDropdown.value = false
+  }, 150)
+}
+
+// 作者動態輸入 + Autocomplete + 相似譯名提醒
+const authorRows = ref([{ name: '', author_id: null, showDropdown: false }])
+
+const addAuthorRow = () => {
+  authorRows.value.push({ name: '', author_id: null, showDropdown: false })
+}
+
+const removeAuthorRow = (idx) => {
+  if (authorRows.value.length <= 1) return
+  authorRows.value.splice(idx, 1)
+}
+
+const getAuthorSuggestions = (query) => {
+  const q = normalizeName(query)
+  const list = metaOptions.value.authors || []
+  if (!q) return { exact: list.slice(0, 8), similar: [] }
+
+  const exact = list.filter((a) => normalizeName(a.name).includes(q)).slice(0, 8)
+  const exactIds = new Set(exact.map((a) => a.author_id))
+  const similar = list
+    .filter((a) => !exactIds.has(a.author_id) && hasOverlapToken(query, a.name))
+    .slice(0, 4)
+
+  return { exact, similar }
+}
+
+const selectAuthorForRow = (row, author) => {
+  row.name = author.name
+  row.author_id = String(author.author_id)
+  row.showDropdown = false
+}
+
+const onAuthorInput = (row) => {
+  row.author_id = null
+  row.showDropdown = true
+}
+
+const hideAuthorDropdownDelayed = (row) => {
+  setTimeout(() => {
+    row.showDropdown = false
+  }, 150)
+}
+
+// 所屬分類（方案 A：三層連動下拉選單 + 新增分類）
+const categoryRows = ref([{ l1: '', l2: '', l3: '' }])
+
+const level1Categories = computed(() =>
+  (metaOptions.value.categories || []).filter((c) => !c.parent_category_id)
+)
+
+const getChildCategories = (parentId) => {
+  if (!parentId) return []
+  return (metaOptions.value.categories || []).filter(
+    (c) => String(c.parent_category_id) === String(parentId)
+  )
+}
+
+const addCategoryRow = () => {
+  categoryRows.value.push({ l1: '', l2: '', l3: '' })
+}
+
+const removeCategoryRow = (idx) => {
+  if (categoryRows.value.length <= 1) {
+    categoryRows.value[0] = { l1: '', l2: '', l3: '' }
+    return
+  }
+  categoryRows.value.splice(idx, 1)
+}
+
+const traceCategoryToRow = (catId) => {
+  const cats = metaOptions.value.categories || []
+  const chain = []
+  let curr = cats.find((c) => String(c.category_id) === String(catId))
+  const visited = new Set()
+  while (curr && !visited.has(String(curr.category_id))) {
+    visited.add(String(curr.category_id))
+    chain.unshift(String(curr.category_id))
+    curr = curr.parent_category_id
+      ? cats.find((c) => String(c.category_id) === String(curr.parent_category_id))
+      : null
+  }
+  return {
+    l1: chain[0] || '',
+    l2: chain[1] || '',
+    l3: chain[2] || ''
+  }
+}
+
 const openCreateBook = async () => {
   if (metaOptions.value.publishers.length === 0) {
     await fetchMetaOptions()
@@ -138,7 +271,7 @@ const openCreateBook = async () => {
   bookForm.value = {
     title: '',
     isbn: '',
-    publisher_id: metaOptions.value.publishers[0]?.publisher_id || '',
+    publisher_id: '',
     price: 350,
     quantity: 10,
     status: 0,
@@ -147,6 +280,9 @@ const openCreateBook = async () => {
     author_ids: [],
     category_ids: []
   }
+  publisherQuery.value = ''
+  authorRows.value = [{ name: '', author_id: null, showDropdown: false }]
+  categoryRows.value = [{ l1: '', l2: '', l3: '' }]
   showBookModal.value = true
 }
 
@@ -158,7 +294,7 @@ const openEditBook = async (book) => {
   bookForm.value = {
     title: book.title,
     isbn: book.isbn,
-    publisher_id: book.publisher_id,
+    publisher_id: String(book.publisher_id || ''),
     price: book.price,
     quantity: book.quantity,
     status: book.status,
@@ -167,22 +303,83 @@ const openEditBook = async (book) => {
     author_ids: [...(book.author_ids || [])],
     category_ids: [...(book.category_ids || [])]
   }
+  publisherQuery.value = book.publisher || ''
+  authorRows.value =
+    book.authorsList && book.authorsList.length > 0
+      ? book.authorsList.map((a) => ({
+          name: a.name,
+          author_id: String(a.author_id),
+          showDropdown: false
+        }))
+      : [{ name: '', author_id: null, showDropdown: false }]
+
+  categoryRows.value =
+    book.category_ids && book.category_ids.length > 0
+      ? book.category_ids.map((cid) => traceCategoryToRow(cid))
+      : [{ l1: '', l2: '', l3: '' }]
+
   showBookModal.value = true
 }
 
 const saveBook = async () => {
+  if (!bookForm.value.title.trim() || !bookForm.value.isbn.trim()) {
+    cartStore.showToast('請填寫書名與 ISBN')
+    return
+  }
+  if (!publisherQuery.value.trim()) {
+    cartStore.showToast('請輸入或選擇出版社')
+    return
+  }
+
+  // 若輸入的出版社剛好與資料庫既有項目相同（忽略大小寫空白），直接帶入其 ID
+  const matchedPub = (metaOptions.value.publishers || []).find(
+    (p) => normalizeName(p.publisher_name) === normalizeName(publisherQuery.value)
+  )
+
+  // 彙整作者（已選 ID 或手打名稱）
+  const authorIds = []
+  const authorNames = []
+  for (const row of authorRows.value) {
+    const trimmed = row.name.trim()
+    if (!trimmed) continue
+    if (row.author_id) {
+      authorIds.push(Number(row.author_id))
+    } else {
+      authorNames.push(trimmed)
+    }
+  }
+
+  // 彙整分類（每列取最深層已選之分類）
+  const categoryIds = Array.from(
+    new Set(
+      categoryRows.value
+        .map((r) => r.l3 || r.l2 || r.l1)
+        .filter(Boolean)
+        .map(Number)
+    )
+  )
+
   try {
     const payload = {
       title: bookForm.value.title,
       isbn: bookForm.value.isbn,
-      publisher_id: Number(bookForm.value.publisher_id),
+      publisher_id: matchedPub
+        ? Number(matchedPub.publisher_id)
+        : bookForm.value.publisher_id
+          ? Number(bookForm.value.publisher_id)
+          : undefined,
+      publisher_name:
+        !matchedPub && !bookForm.value.publisher_id
+          ? publisherQuery.value.trim()
+          : undefined,
       price: Number(bookForm.value.price),
       quantity: Number(bookForm.value.quantity),
       status: Number(bookForm.value.status),
       cover_image: bookForm.value.cover_image || undefined,
       description: bookForm.value.description || undefined,
-      author_ids: bookForm.value.author_ids.map(Number),
-      category_ids: bookForm.value.category_ids.map(Number)
+      author_ids: authorIds,
+      author_names: authorNames,
+      category_ids: categoryIds
     }
 
     if (editingBookId.value) {
@@ -199,7 +396,7 @@ const saveBook = async () => {
       cartStore.showToast('新書籍已建立')
     }
     showBookModal.value = false
-    await cartStore.fetchBooksAndCategories()
+    await Promise.all([cartStore.fetchBooksAndCategories(), fetchMetaOptions()])
   } catch (err) {
     cartStore.showToast(err.message || '儲存書籍失敗')
   }
@@ -868,13 +1065,31 @@ onMounted(async () => {
             <label class="block text-stone-600 mb-1">ISBN *</label>
             <input v-model="bookForm.isbn" type="text" class="w-full border border-stone-300 rounded px-3 py-2" />
           </div>
-          <div>
-            <label class="block text-stone-600 mb-1">出版社 *</label>
-            <select v-model="bookForm.publisher_id" class="w-full border border-stone-300 rounded px-3 py-2">
-              <option v-for="p in metaOptions.publishers" :key="p.publisher_id" :value="p.publisher_id">
+          <div class="relative">
+            <label class="block text-stone-600 mb-1">出版社（可輸入搜尋或新增）*</label>
+            <input
+              v-model="publisherQuery"
+              type="text"
+              placeholder="輸入出版社名稱..."
+              @focus="showPublisherDropdown = true"
+              @input="onPublisherInput"
+              @blur="hidePublisherDropdownDelayed"
+              class="w-full border border-stone-300 rounded px-3 py-2 outline-none focus:border-emerald-700"
+            />
+            <div
+              v-if="showPublisherDropdown && filteredPublishers.length > 0"
+              class="absolute left-0 right-0 mt-1 bg-white border border-stone-300 rounded shadow-lg z-30 max-h-40 overflow-y-auto divide-y divide-stone-100"
+            >
+              <button
+                v-for="p in filteredPublishers"
+                :key="p.publisher_id"
+                type="button"
+                @mousedown.prevent="selectPublisher(p)"
+                class="w-full px-3 py-1.5 text-left hover:bg-emerald-50 hover:text-emerald-800 cursor-pointer"
+              >
                 {{ p.publisher_name }}
-              </option>
-            </select>
+              </button>
+            </div>
           </div>
           <div>
             <label class="block text-stone-600 mb-1">定價 *</label>
@@ -897,30 +1112,135 @@ onMounted(async () => {
             <label class="block text-stone-600 mb-1">封面圖片網址</label>
             <input v-model="bookForm.cover_image" type="text" placeholder="https://..." class="w-full border border-stone-300 rounded px-3 py-2" />
           </div>
-          <div class="sm:col-span-2">
-            <label class="block text-stone-600 mb-1">作者（可複選）</label>
-            <div class="border border-stone-300 rounded p-2 max-h-28 overflow-y-auto flex flex-wrap gap-2 bg-stone-50">
-              <label
-                v-for="a in metaOptions.authors"
-                :key="a.author_id"
-                class="inline-flex items-center gap-1 bg-white border border-stone-200 px-2 py-1 rounded-xs cursor-pointer"
+          <!-- 作者（動態輸入 + Autocomplete + 相似譯名防呆） -->
+          <div class="sm:col-span-2 space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="block text-stone-600">作者（輸入可搜尋現有作者或自動新增）</label>
+              <button
+                type="button"
+                @click="addAuthorRow"
+                class="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-emerald-50 border border-emerald-300 text-emerald-800 font-bold rounded hover:bg-emerald-100 cursor-pointer"
               >
-                <input type="checkbox" :value="String(a.author_id)" v-model="bookForm.author_ids" />
-                <span>{{ a.name }}</span>
-              </label>
+                <Plus class="w-3 h-3" />
+                <span>新增作者</span>
+              </button>
+            </div>
+
+            <div
+              v-for="(row, idx) in authorRows"
+              :key="idx"
+              class="relative flex items-center gap-2"
+            >
+              <span class="text-[11px] font-bold text-stone-500 w-11 shrink-0">作者 {{ idx + 1 }}</span>
+              <div class="relative flex-1">
+                <input
+                  v-model="row.name"
+                  type="text"
+                  placeholder="輸入作者姓名..."
+                  @focus="row.showDropdown = true"
+                  @input="onAuthorInput(row)"
+                  @blur="hideAuthorDropdownDelayed(row)"
+                  class="w-full border border-stone-300 rounded px-3 py-2 outline-none focus:border-emerald-700"
+                />
+                <div
+                  v-if="row.showDropdown && (getAuthorSuggestions(row.name).exact.length > 0 || getAuthorSuggestions(row.name).similar.length > 0)"
+                  class="absolute left-0 right-0 mt-1 bg-white border border-stone-300 rounded shadow-lg z-30 max-h-44 overflow-y-auto divide-y divide-stone-100"
+                >
+                  <button
+                    v-for="a in getAuthorSuggestions(row.name).exact"
+                    :key="'e-' + a.author_id"
+                    type="button"
+                    @mousedown.prevent="selectAuthorForRow(row, a)"
+                    class="w-full px-3 py-1.5 text-left hover:bg-emerald-50 hover:text-emerald-800 cursor-pointer flex items-center justify-between"
+                  >
+                    <span>{{ a.name }}</span>
+                    <span class="text-[10px] text-emerald-700">現有作者</span>
+                  </button>
+                  <button
+                    v-for="a in getAuthorSuggestions(row.name).similar"
+                    :key="'s-' + a.author_id"
+                    type="button"
+                    @mousedown.prevent="selectAuthorForRow(row, a)"
+                    class="w-full px-3 py-1.5 text-left bg-amber-50/70 hover:bg-amber-100 text-amber-900 cursor-pointer flex items-center justify-between"
+                  >
+                    <span>{{ a.name }}</span>
+                    <span class="text-[10px] font-bold text-amber-700">疑似同人異譯・點擊套用</span>
+                  </button>
+                </div>
+              </div>
+              <button
+                v-if="authorRows.length > 1"
+                type="button"
+                @click="removeAuthorRow(idx)"
+                class="px-2 py-2 text-stone-400 hover:text-rose-600 cursor-pointer"
+                title="移除此作者"
+              >
+                ✕
+              </button>
             </div>
           </div>
-          <div class="sm:col-span-2">
-            <label class="block text-stone-600 mb-1">所屬分類（可複選，第一項為主分類）</label>
-            <div class="border border-stone-300 rounded p-2 max-h-28 overflow-y-auto flex flex-wrap gap-2 bg-stone-50">
-              <label
-                v-for="c in metaOptions.categories"
-                :key="c.category_id"
-                class="inline-flex items-center gap-1 bg-white border border-stone-200 px-2 py-1 rounded-xs cursor-pointer"
+
+          <!-- 所屬分類（方案 A：三層連動下拉選單 + 新增分類） -->
+          <div class="sm:col-span-2 space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="block text-stone-600">所屬分類（第一列為主分類）</label>
+              <button
+                type="button"
+                @click="addCategoryRow"
+                class="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-stone-100 border border-stone-300 text-stone-700 font-bold rounded hover:bg-stone-200 cursor-pointer"
               >
-                <input type="checkbox" :value="String(c.category_id)" v-model="bookForm.category_ids" />
-                <span>{{ c.category_name }}</span>
-              </label>
+                <Plus class="w-3 h-3" />
+                <span>新增分類</span>
+              </button>
+            </div>
+
+            <div
+              v-for="(catRow, idx) in categoryRows"
+              :key="idx"
+              class="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-stone-50 border border-stone-200 p-2 rounded"
+            >
+              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-stone-200 text-stone-700 shrink-0">
+                {{ idx === 0 ? '主分類' : `分類 ${idx + 1}` }}
+              </span>
+              <select
+                v-model="catRow.l1"
+                @change="catRow.l2 = ''; catRow.l3 = ''"
+                class="flex-1 min-w-[100px] border border-stone-300 rounded px-2 py-1.5 bg-white"
+              >
+                <option value="">第 1 層分類</option>
+                <option v-for="c1 in level1Categories" :key="c1.category_id" :value="String(c1.category_id)">
+                  {{ c1.category_name }}
+                </option>
+              </select>
+              <select
+                v-model="catRow.l2"
+                @change="catRow.l3 = ''"
+                :disabled="!catRow.l1 || getChildCategories(catRow.l1).length === 0"
+                class="flex-1 min-w-[100px] border border-stone-300 rounded px-2 py-1.5 bg-white disabled:bg-stone-100 disabled:text-stone-400"
+              >
+                <option value="">第 2 層分類</option>
+                <option v-for="c2 in getChildCategories(catRow.l1)" :key="c2.category_id" :value="String(c2.category_id)">
+                  {{ c2.category_name }}
+                </option>
+              </select>
+              <select
+                v-model="catRow.l3"
+                :disabled="!catRow.l2 || getChildCategories(catRow.l2).length === 0"
+                class="flex-1 min-w-[110px] border border-stone-300 rounded px-2 py-1.5 bg-white disabled:bg-stone-100 disabled:text-stone-400"
+              >
+                <option value="">第 3 層分類</option>
+                <option v-for="c3 in getChildCategories(catRow.l2)" :key="c3.category_id" :value="String(c3.category_id)">
+                  {{ c3.category_name }}
+                </option>
+              </select>
+              <button
+                type="button"
+                @click="removeCategoryRow(idx)"
+                class="px-1.5 py-1 text-stone-400 hover:text-rose-600 cursor-pointer"
+                title="移除此分類"
+              >
+                ✕
+              </button>
             </div>
           </div>
           <div class="sm:col-span-2">
