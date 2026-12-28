@@ -29,6 +29,11 @@ export class BooksController {
     return this.booksService.getCategoriesTree();
   }
 
+  @Get('recommended')
+  getRecommended() {
+    return this.booksService.getRecommended(4);
+  }
+
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('staff')
   @Get('meta/options')

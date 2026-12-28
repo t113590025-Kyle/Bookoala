@@ -6,6 +6,7 @@ import { useAuthStore } from './authStore'
 
 export const useCartStore = defineStore('cart', () => {
   const books = ref([])
+  const recommendedBooks = ref([])
   const categories = ref([])
   const isLoading = ref(false)
   const items = ref([])
@@ -89,7 +90,9 @@ export const useCartStore = defineStore('cart', () => {
       price: Number(b.price),
       status: b.status,
       quantity: b.quantity,
-      rating: 4.8,
+      rating: b.avg_rating ?? null,
+      reviewCount: b.review_count ?? 0,
+      soldQty: b.sold_qty ?? 0,
       isFeatured: index < 5,
       isNew: true,
       coverColor: b.cover_image?.startsWith('from-')
@@ -126,15 +129,19 @@ export const useCartStore = defineStore('cart', () => {
   const fetchBooksAndCategories = async () => {
     isLoading.value = true
     try {
-      const [catRes, bookRes] = await Promise.all([
+      const [catRes, bookRes, recRes] = await Promise.all([
         apiRequest('/books/categories'),
-        apiRequest('/books')
+        apiRequest('/books'),
+        apiRequest('/books/recommended').catch(() => ({ items: [] }))
       ])
 
       const flatCats = catRes.flat || []
       categories.value = buildCategoryNodes(catRes.tree || [])
 
       books.value = (bookRes.items || []).map((b, idx) =>
+        mapApiBook(b, idx, flatCats)
+      )
+      recommendedBooks.value = (recRes.items || []).map((b, idx) =>
         mapApiBook(b, idx, flatCats)
       )
     } catch (apiErr) {
@@ -316,6 +323,7 @@ export const useCartStore = defineStore('cart', () => {
 
   return {
     books,
+    recommendedBooks,
     categories,
     isLoading,
     items,

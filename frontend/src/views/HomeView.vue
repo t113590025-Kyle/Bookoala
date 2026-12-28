@@ -44,8 +44,12 @@ const toggleExpand = (cat) => {
   cat.expanded = !cat.expanded
 }
 
-// 精選推薦書籍 (對應 SRS BBS-N-201 精選書單，直接從 Supabase 讀取)
-const dailyPicks = computed(() => cartStore.books.filter((b) => b.status === 0 && b.quantity > 0).slice(0, 4))
+// 精選推薦書籍 (對應 SRS BBS-N-201 / SRMS，優先顯示依評分與銷量排序的推薦清單)
+const dailyPicks = computed(() =>
+  cartStore.recommendedBooks.length > 0
+    ? cartStore.recommendedBooks
+    : cartStore.books.filter((b) => b.status === 0 && b.quantity > 0).slice(0, 4)
+)
 
 const getStatusBadge = (book) => {
   if (book.status === 1 || book.quantity <= 0) return { text: '缺貨中', cls: 'bg-rose-600 text-white' }

@@ -81,6 +81,83 @@ export class BooksService {
     return result;
   }
 
+  async getRecommended(limit = 4) {
+    const cacheKey = `books:recommended:${limit}`;
+    const cached = this.cache.get<{ items: BookJoinedRow[] }>(cacheKey);
+    if (cached) return cached;
+
+    const items = await this.db.query<
+      BookJoinedRow & {
+        avg_rating: number | null;
+        review_count: number;
+        sold_qty: number;
+      }
+    >(
+      `
+      SELECT
+        b.*,
+        p.publisher_name,
+        COALESCE(rev.avg_rating, NULL) AS avg_rating,
+        COALESCE(rev.review_count, 0)::int AS review_count,
+        COALESCE(sales.sold_qty, 0)::int AS sold_qty,
+        COALESCE(
+          (
+            SELECT json_agg(json_build_object('author_id', a.author_id, 'name', a.name))
+            FROM author_book ab
+            JOIN author a ON a.author_id = ab.author_id
+            WHERE ab.book_id = b.book_id
+          ),
+          '[]'::json
+        ) AS authors,
+        COALESCE(
+          (
+            SELECT json_agg(
+              json_build_object(
+                'category_id', c.category_id,
+                'category_name', c.category_name,
+                'parent_category_id', c.parent_category_id,
+                'is_primary', bc.is_primary,
+                'sort_order', bc.sort_order
+              ) ORDER BY bc.is_primary DESC, bc.sort_order ASC NULLS LAST
+            )
+            FROM book_category bc
+            JOIN category c ON c.category_id = bc.category_id
+            WHERE bc.book_id = b.book_id
+          ),
+          '[]'::json
+        ) AS categories
+      FROM book b
+      LEFT JOIN publisher p ON p.publisher_id = b.publisher_id
+      LEFT JOIN (
+        SELECT oi.book_id,
+               ROUND(AVG(r.rating)::numeric, 1)::float AS avg_rating,
+               COUNT(r.review_id) AS review_count
+        FROM review r
+        JOIN order_item oi ON oi.order_item_id = r.order_item_id
+        GROUP BY oi.book_id
+      ) rev ON rev.book_id = b.book_id
+      LEFT JOIN (
+        SELECT oi.book_id, SUM(oi.quantity) AS sold_qty
+        FROM order_item oi
+        JOIN orders o ON o.order_id = oi.order_id
+        WHERE o.status != 3
+        GROUP BY oi.book_id
+      ) sales ON sales.book_id = b.book_id
+      WHERE b.is_deleted = FALSE AND b.status = 0 AND b.quantity > 0
+      ORDER BY
+        (COALESCE(rev.avg_rating, 0) * 2 + LEAST(COALESCE(sales.sold_qty, 0), 20) * 0.5 + COALESCE(rev.review_count, 0) * 0.5) DESC,
+        b.created_at DESC,
+        b.book_id DESC
+      LIMIT $1
+      `,
+      [limit],
+    );
+
+    const result = { items };
+    this.cache.set(cacheKey, result, 60_000);
+    return result;
+  }
+
   async findAll(query: QueryBooksDto) {
     const conditions: string[] = ['b.is_deleted = FALSE'];
     const params: unknown[] = [];
