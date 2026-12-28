@@ -236,6 +236,74 @@ const addCategoryRow = () => {
   categoryRows.value.push({ l1: '', l2: '', l3: '' })
 }
 
+// 即時新增不存在的分類
+const newCatTarget = ref(null) // { rowIdx, level: 'l1'|'l2'|'l3', parentId: string|null }
+const newCatName = ref('')
+const isCreatingCat = ref(false)
+
+const startCreateCategory = (rowIdx, level) => {
+  const row = categoryRows.value[rowIdx]
+  const parentId = level === 'l1' ? null : level === 'l2' ? row.l1 : row.l2
+  newCatTarget.value = { rowIdx, level, parentId }
+  newCatName.value = ''
+}
+
+const confirmCreateCategory = async () => {
+  if (!newCatTarget.value || !newCatName.value.trim()) return
+  isCreatingCat.value = true
+  try {
+    const { rowIdx, level, parentId } = newCatTarget.value
+    const res = await apiRequest('/books/categories', {
+      method: 'POST',
+      body: JSON.stringify({
+        category_name: newCatName.value.trim(),
+        parent_category_id: parentId ? Number(parentId) : undefined
+      })
+    })
+    await fetchMetaOptions()
+    await cartStore.fetchBooksAndCategories()
+    const createdId = String(res.category.category_id)
+    const row = categoryRows.value[rowIdx]
+    if (level === 'l1') {
+      row.l1 = createdId
+      row.l2 = ''
+      row.l3 = ''
+    } else if (level === 'l2') {
+      row.l2 = createdId
+      row.l3 = ''
+    } else {
+      row.l3 = createdId
+    }
+    cartStore.showToast(
+      res.created
+        ? `已新增分類「${res.category.category_name}」`
+        : `已套用既有分類「${res.category.category_name}」`
+    )
+    newCatTarget.value = null
+    newCatName.value = ''
+  } catch (err) {
+    cartStore.showToast(err.message || '新增分類失敗')
+  } finally {
+    isCreatingCat.value = false
+  }
+}
+
+const onCategorySelectChange = (rowIdx, level, val) => {
+  const row = categoryRows.value[rowIdx]
+  if (val === '__NEW__') {
+    row[level] = ''
+    startCreateCategory(rowIdx, level)
+    return
+  }
+  row[level] = val
+  if (level === 'l1') {
+    row.l2 = ''
+    row.l3 = ''
+  } else if (level === 'l2') {
+    row.l3 = ''
+  }
+}
+
 const removeCategoryRow = (idx) => {
   if (categoryRows.value.length <= 1) {
     categoryRows.value[0] = { l1: '', l2: '', l3: '' }
@@ -1197,50 +1265,85 @@ onMounted(async () => {
             <div
               v-for="(catRow, idx) in categoryRows"
               :key="idx"
-              class="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-stone-50 border border-stone-200 p-2 rounded"
+              class="space-y-1.5 bg-stone-50 border border-stone-200 p-2 rounded"
             >
-              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-stone-200 text-stone-700 shrink-0">
-                {{ idx === 0 ? '主分類' : `分類 ${idx + 1}` }}
-              </span>
-              <select
-                v-model="catRow.l1"
-                @change="catRow.l2 = ''; catRow.l3 = ''"
-                class="flex-1 min-w-[100px] border border-stone-300 rounded px-2 py-1.5 bg-white"
+              <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-stone-200 text-stone-700 shrink-0">
+                  {{ idx === 0 ? '主分類' : `分類 ${idx + 1}` }}
+                </span>
+                <select
+                  :value="catRow.l1"
+                  @change="onCategorySelectChange(idx, 'l1', $event.target.value)"
+                  class="flex-1 min-w-[100px] border border-stone-300 rounded px-2 py-1.5 bg-white"
+                >
+                  <option value="">第 1 層分類</option>
+                  <option v-for="c1 in level1Categories" :key="c1.category_id" :value="String(c1.category_id)">
+                    {{ c1.category_name }}
+                  </option>
+                  <option value="__NEW__">+ 新增第 1 層分類...</option>
+                </select>
+                <select
+                  :value="catRow.l2"
+                  @change="onCategorySelectChange(idx, 'l2', $event.target.value)"
+                  :disabled="!catRow.l1"
+                  class="flex-1 min-w-[100px] border border-stone-300 rounded px-2 py-1.5 bg-white disabled:bg-stone-100 disabled:text-stone-400"
+                >
+                  <option value="">第 2 層分類</option>
+                  <option v-for="c2 in getChildCategories(catRow.l1)" :key="c2.category_id" :value="String(c2.category_id)">
+                    {{ c2.category_name }}
+                  </option>
+                  <option v-if="catRow.l1" value="__NEW__">+ 新增第 2 層分類...</option>
+                </select>
+                <select
+                  :value="catRow.l3"
+                  @change="onCategorySelectChange(idx, 'l3', $event.target.value)"
+                  :disabled="!catRow.l2"
+                  class="flex-1 min-w-[110px] border border-stone-300 rounded px-2 py-1.5 bg-white disabled:bg-stone-100 disabled:text-stone-400"
+                >
+                  <option value="">第 3 層分類</option>
+                  <option v-for="c3 in getChildCategories(catRow.l2)" :key="c3.category_id" :value="String(c3.category_id)">
+                    {{ c3.category_name }}
+                  </option>
+                  <option v-if="catRow.l2" value="__NEW__">+ 新增第 3 層分類...</option>
+                </select>
+                <button
+                  type="button"
+                  @click="removeCategoryRow(idx)"
+                  class="px-1.5 py-1 text-stone-400 hover:text-rose-600 cursor-pointer"
+                  title="移除此分類"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <!-- 行內新增分類輸入框 -->
+              <div
+                v-if="newCatTarget && newCatTarget.rowIdx === idx"
+                class="flex items-center gap-2 pt-1 pl-12"
               >
-                <option value="">第 1 層分類</option>
-                <option v-for="c1 in level1Categories" :key="c1.category_id" :value="String(c1.category_id)">
-                  {{ c1.category_name }}
-                </option>
-              </select>
-              <select
-                v-model="catRow.l2"
-                @change="catRow.l3 = ''"
-                :disabled="!catRow.l1 || getChildCategories(catRow.l1).length === 0"
-                class="flex-1 min-w-[100px] border border-stone-300 rounded px-2 py-1.5 bg-white disabled:bg-stone-100 disabled:text-stone-400"
-              >
-                <option value="">第 2 層分類</option>
-                <option v-for="c2 in getChildCategories(catRow.l1)" :key="c2.category_id" :value="String(c2.category_id)">
-                  {{ c2.category_name }}
-                </option>
-              </select>
-              <select
-                v-model="catRow.l3"
-                :disabled="!catRow.l2 || getChildCategories(catRow.l2).length === 0"
-                class="flex-1 min-w-[110px] border border-stone-300 rounded px-2 py-1.5 bg-white disabled:bg-stone-100 disabled:text-stone-400"
-              >
-                <option value="">第 3 層分類</option>
-                <option v-for="c3 in getChildCategories(catRow.l2)" :key="c3.category_id" :value="String(c3.category_id)">
-                  {{ c3.category_name }}
-                </option>
-              </select>
-              <button
-                type="button"
-                @click="removeCategoryRow(idx)"
-                class="px-1.5 py-1 text-stone-400 hover:text-rose-600 cursor-pointer"
-                title="移除此分類"
-              >
-                ✕
-              </button>
+                <input
+                  v-model="newCatName"
+                  type="text"
+                  :placeholder="`輸入新的第 ${newCatTarget.level === 'l1' ? '1' : newCatTarget.level === 'l2' ? '2' : '3'} 層分類名稱...`"
+                  @keyup.enter="confirmCreateCategory"
+                  class="flex-1 border border-emerald-600 rounded px-2.5 py-1 text-xs bg-white outline-none"
+                />
+                <button
+                  type="button"
+                  @click="confirmCreateCategory"
+                  :disabled="isCreatingCat"
+                  class="px-2.5 py-1 bg-emerald-700 text-white text-[11px] font-bold rounded cursor-pointer disabled:opacity-50"
+                >
+                  {{ isCreatingCat ? '建立中...' : '建立' }}
+                </button>
+                <button
+                  type="button"
+                  @click="newCatTarget = null"
+                  class="px-2 py-1 text-[11px] text-stone-500 hover:text-stone-800 cursor-pointer"
+                >
+                  取消
+                </button>
+              </div>
             </div>
           </div>
           <div class="sm:col-span-2">

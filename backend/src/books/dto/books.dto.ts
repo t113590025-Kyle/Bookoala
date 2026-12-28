@@ -177,3 +177,13 @@ export class BatchUpdateBookStatusDto {
   @IsIn([0, 1, 2, 3])
   status: number;
 }
+
+export class CreateCategoryDto {
+  @IsString()
+  category_name: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  parent_category_id?: number;
+}

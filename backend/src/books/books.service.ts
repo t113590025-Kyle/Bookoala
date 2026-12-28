@@ -10,6 +10,7 @@ import { CacheService } from '../cache/cache.module.js';
 import type {
   BatchUpdateBookStatusDto,
   CreateBookDto,
+  CreateCategoryDto,
   QueryBooksDto,
   UpdateBookDto,
 } from './dto/books.dto.js';
@@ -591,5 +592,35 @@ export class BooksService {
       ),
     ]);
     return { publishers, authors, categories };
+  }
+
+  async createCategory(dto: CreateCategoryDto) {
+    const trimmed = dto.category_name.trim();
+    if (!trimmed) {
+      throw new BadRequestException('請輸入分類名稱');
+    }
+
+    const existing = await this.db.queryOne<CategoryRow>(
+      'SELECT category_id, parent_category_id, category_name FROM category WHERE LOWER(TRIM(category_name)) = LOWER($1)',
+      [trimmed],
+    );
+    if (existing) {
+      return { category: existing, created: false };
+    }
+
+    const nextId = await this.db.getNextId('category', 'category_id');
+    const created = await this.db.queryOne<CategoryRow>(
+      `INSERT INTO category (category_id, parent_category_id, category_name)
+       VALUES ($1, $2, $3)
+       RETURNING category_id, parent_category_id, category_name`,
+      [
+        nextId,
+        dto.parent_category_id ? String(dto.parent_category_id) : null,
+        trimmed,
+      ],
+    );
+
+    this.cache.invalidatePrefix('books:');
+    return { category: created, created: true };
   }
 }

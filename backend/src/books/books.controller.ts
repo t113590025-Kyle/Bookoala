@@ -14,6 +14,7 @@ import { BooksService } from './books.service.js';
 import {
   BatchUpdateBookStatusDto,
   CreateBookDto,
+  CreateCategoryDto,
   QueryBooksDto,
   UpdateBookDto,
 } from './dto/books.dto.js';
@@ -49,6 +50,13 @@ export class BooksController {
   @Get(':id')
   findOne(@Param('id', ParseIntPipe) id: number) {
     return this.booksService.findOne(id);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('staff')
+  @Post('categories')
+  createCategory(@Body() dto: CreateCategoryDto) {
+    return this.booksService.createCategory(dto);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
