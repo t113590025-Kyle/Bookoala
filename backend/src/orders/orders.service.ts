@@ -403,19 +403,29 @@ export class OrdersService {
         [dto.status, nextPaymentStatus, orderId],
       );
 
-      // 依 SRS 複合主鍵 (staff_id, order_id) 與討論決議，採 Upsert 覆蓋該店員對該訂單的最新操作
+      // 先查詢該店員對此訂單是否已有紀錄，有則更新覆蓋、無則新增（不依賴 ON CONFLICT 約束）
       const defaultActionType =
         dto.action_type ?? (dto.status === 3 ? 4 : dto.status);
-      await client.query(
-        `INSERT INTO staff_order (staff_id, order_id, action_time, action_type, note)
-         VALUES ($1, $2, NOW(), $3, $4)
-         ON CONFLICT (staff_id, order_id)
-         DO UPDATE SET
-           action_time = NOW(),
-           action_type = EXCLUDED.action_type,
-           note = EXCLUDED.note`,
-        [staffId, orderId, defaultActionType, dto.note ?? null],
+      const existingStaffOrder = await client.query(
+        'SELECT 1 FROM staff_order WHERE staff_id = $1 AND order_id = $2 LIMIT 1',
+        [String(staffId), String(orderId)],
       );
+      if (existingStaffOrder.rows.length > 0) {
+        await client.query(
+          `UPDATE staff_order
+           SET action_time = NOW(),
+               action_type = $1,
+               note = $2
+           WHERE staff_id = $3 AND order_id = $4`,
+          [defaultActionType, dto.note ?? null, String(staffId), String(orderId)],
+        );
+      } else {
+        await client.query(
+          `INSERT INTO staff_order (staff_id, order_id, action_time, action_type, note)
+           VALUES ($1, $2, NOW(), $3, $4)`,
+          [String(staffId), String(orderId), defaultActionType, dto.note ?? null],
+        );
+      }
 
       return { order: updatedOrderRes.rows[0] };
     });
