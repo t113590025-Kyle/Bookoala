@@ -78,37 +78,17 @@ export class ReviewsService {
     }
 
     const nextReviewId = await this.db.getNextId('review', 'review_id');
-    let created;
-    try {
-      created = await this.db.queryOne(
-        `INSERT INTO review (review_id, order_item_id, user_id, rating, comment, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
-         RETURNING *`,
-        [
-          nextReviewId,
-          String(dto.order_item_id),
-          String(userId),
-          dto.rating,
-          dto.comment?.trim() ?? null,
-        ],
-      );
-    } catch (err: unknown) {
-      if ((err as { code?: string })?.code === '42703') {
-        created = await this.db.queryOne(
-          `INSERT INTO review (review_id, order_item_id, rating, comment, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, NOW(), NOW())
-           RETURNING *`,
-          [
-            nextReviewId,
-            String(dto.order_item_id),
-            dto.rating,
-            dto.comment?.trim() ?? null,
-          ],
-        );
-      } else {
-        throw err;
-      }
-    }
+    const created = await this.db.queryOne(
+      `INSERT INTO review (review_id, order_item_id, rating, comment, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, NOW(), NOW())
+       RETURNING *`,
+      [
+        nextReviewId,
+        String(dto.order_item_id),
+        dto.rating,
+        dto.comment?.trim() ?? null,
+      ],
+    );
     return { review: created };
   }
 }

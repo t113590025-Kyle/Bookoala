@@ -779,9 +779,14 @@ onMounted(async () => {
               </div>
             </div>
 
-            <div v-if="order.staff_logs?.length" class="text-[11px] text-stone-500 flex flex-wrap gap-3">
-              <span v-for="log in order.staff_logs" :key="log.staff_id" class="bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-xs">
-                店員 {{ log.staff_name }}：{{ actionTypeMap[log.action_type] }}
+            <div v-if="order.staff_logs?.length" class="text-[11px] text-stone-500 flex flex-wrap gap-2">
+              <span
+                v-for="log in order.staff_logs"
+                :key="`${log.staff_id}-${log.action_time}`"
+                class="bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-xs"
+              >
+                {{ new Date(log.action_time).toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) }}
+                ・店員 {{ log.staff_name }}：{{ actionTypeMap[log.action_type] }}
                 <template v-if="log.note">（{{ log.note }}）</template>
               </span>
             </div>
