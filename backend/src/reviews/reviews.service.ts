@@ -28,7 +28,7 @@ export class ReviewsService {
       WHERE oi.book_id = $1
       ORDER BY r.created_at DESC
       `,
-      [bookId],
+      [String(bookId)],
     );
     const avg =
       items.length > 0

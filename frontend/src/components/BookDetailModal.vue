@@ -16,6 +16,7 @@ const reviews = ref([])
 const averageRating = ref(null)
 const totalCount = ref(0)
 const isLoadingReviews = ref(false)
+const reviewLoadError = ref('')
 const backdropMouseDown = ref(false)
 
 const getStatusBadge = (book) => {
@@ -25,24 +26,30 @@ const getStatusBadge = (book) => {
   return { text: '上架中', cls: 'bg-emerald-700 text-white' }
 }
 
+const fetchBookReviews = async (bookId) => {
+  if (!bookId) return
+  reviews.value = []
+  averageRating.value = null
+  totalCount.value = 0
+  reviewLoadError.value = ''
+  isLoadingReviews.value = true
+  try {
+    const data = await apiRequest(`/reviews/book/${bookId}`)
+    reviews.value = data.items || []
+    averageRating.value = data.average_rating
+    totalCount.value = data.total_count || 0
+  } catch (err) {
+    reviews.value = []
+    reviewLoadError.value = err.message || '無法載入書評，請稍後重試'
+  } finally {
+    isLoadingReviews.value = false
+  }
+}
+
 watch(
   () => props.book,
-  async (b) => {
-    if (!b) return
-    reviews.value = []
-    averageRating.value = null
-    totalCount.value = 0
-    isLoadingReviews.value = true
-    try {
-      const data = await apiRequest(`/reviews/book/${b.book_id}`)
-      reviews.value = data.items || []
-      averageRating.value = data.average_rating
-      totalCount.value = data.total_count || 0
-    } catch {
-      reviews.value = []
-    } finally {
-      isLoadingReviews.value = false
-    }
+  (b) => {
+    if (b) fetchBookReviews(b.book_id)
   },
   { immediate: true }
 )
@@ -108,6 +115,15 @@ const formatDate = (iso) => {
         </div>
 
         <div v-if="isLoadingReviews" class="text-xs text-stone-400 py-3">書評載入中...</div>
+        <div v-else-if="reviewLoadError" class="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xs p-3 flex items-center justify-between gap-2">
+          <span>{{ reviewLoadError }}</span>
+          <button
+            @click="fetchBookReviews(book.book_id)"
+            class="px-2.5 py-1 bg-white border border-rose-300 rounded hover:bg-rose-100 font-bold cursor-pointer shrink-0"
+          >
+            重試
+          </button>
+        </div>
         <div v-else-if="reviews.length === 0" class="text-xs text-stone-400 bg-stone-50 border border-stone-200 rounded-xs p-3 text-center">
           目前尚無讀者書評
         </div>
