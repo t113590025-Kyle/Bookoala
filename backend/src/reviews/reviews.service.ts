@@ -24,7 +24,8 @@ export class ReviewsService {
         COALESCE(u.name, '匿名會員') AS reviewer_name
       FROM review r
       JOIN order_item oi ON oi.order_item_id = r.order_item_id
-      JOIN users u ON u.user_id = r.user_id
+      JOIN orders o ON o.order_id = oi.order_id
+      JOIN users u ON u.user_id = o.user_id
       WHERE oi.book_id = $1
       ORDER BY r.created_at DESC
       `,
@@ -69,26 +70,45 @@ export class ReviewsService {
     }
 
     const existing = await this.db.queryOne<{ review_id: number }>(
-      'SELECT review_id FROM review WHERE order_item_id = $1 AND user_id = $2',
-      [dto.order_item_id, userId],
+      'SELECT review_id FROM review WHERE order_item_id = $1',
+      [String(dto.order_item_id)],
     );
     if (existing) {
       throw new ConflictException('此筆購買項目已發表過書評');
     }
 
     const nextReviewId = await this.db.getNextId('review', 'review_id');
-    const created = await this.db.queryOne(
-      `INSERT INTO review (review_id, order_item_id, user_id, rating, comment, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
-       RETURNING *`,
-      [
-        nextReviewId,
-        String(dto.order_item_id),
-        String(userId),
-        dto.rating,
-        dto.comment?.trim() ?? null,
-      ],
-    );
+    let created;
+    try {
+      created = await this.db.queryOne(
+        `INSERT INTO review (review_id, order_item_id, user_id, rating, comment, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+         RETURNING *`,
+        [
+          nextReviewId,
+          String(dto.order_item_id),
+          String(userId),
+          dto.rating,
+          dto.comment?.trim() ?? null,
+        ],
+      );
+    } catch (err: unknown) {
+      if ((err as { code?: string })?.code === '42703') {
+        created = await this.db.queryOne(
+          `INSERT INTO review (review_id, order_item_id, rating, comment, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, NOW(), NOW())
+           RETURNING *`,
+          [
+            nextReviewId,
+            String(dto.order_item_id),
+            dto.rating,
+            dto.comment?.trim() ?? null,
+          ],
+        );
+      } else {
+        throw err;
+      }
+    }
     return { review: created };
   }
 }

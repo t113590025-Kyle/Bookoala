@@ -230,7 +230,7 @@ export class OrdersService {
                 'isbn', b.isbn,
                 'cover_image', b.cover_image,
                 'has_review', EXISTS(
-                  SELECT 1 FROM review r WHERE r.order_item_id = oi.order_item_id AND r.user_id = o.user_id
+                  SELECT 1 FROM review r WHERE r.order_item_id = oi.order_item_id
                 )
               ) ORDER BY oi.order_item_id ASC
             )
